@@ -1,7 +1,12 @@
 package com.reactive.bootcamp.infrastructure.entrypoints.rest;
 
 import com.reactive.bootcamp.domain.api.BootcampServicePort;
+import com.reactive.bootcamp.domain.enums.BootcampSortField;
+import com.reactive.bootcamp.domain.enums.SortDirection;
 import com.reactive.bootcamp.domain.model.Bootcamp;
+import com.reactive.bootcamp.domain.model.BootcampDetail;
+import com.reactive.bootcamp.domain.model.PageModel;
+import com.reactive.bootcamp.domain.model.builder.PageModelBuilder;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampRequest;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.handler.BootcampHandler;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.helper.RequestHelper;
@@ -12,6 +17,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mapstruct.factory.Mappers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -25,6 +31,7 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 import static com.reactive.bootcamp.domain.model.builder.BootcampBuilder.aBootcamp;
+import static com.reactive.bootcamp.domain.model.builder.BootcampDetailBuilder.aBootcampDetail;
 import static com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.builder.BootcampRequestBuilder.aBootcampRequest;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
@@ -42,6 +49,14 @@ class RouterBootcampTest {
     private static final String DURATION_POSITIVE = "Duration in days must be greater than 0";
     private static final String CAPACITY_IDS_REQUIRED = "Capacity ids are required";
     private static final Bootcamp REGISTERED_BOOTCAMP = aBootcamp().build();
+    private static final PageModel<BootcampDetail> BOOTCAMPS_PAGE = PageModelBuilder.<BootcampDetail>aPageModel()
+            .withContent(List.of(aBootcampDetail().build()))
+            .build();
+    private static final String INVALID_PAGE = "Page must be 0 or greater";
+    private static final String SIZE_TOO_SMALL = "Size must be at least 1";
+    private static final String SIZE_TOO_BIG = "Size must be at most 50";
+    private static final String INVALID_SORT_BY = "Sort by must be name or capacityCount";
+    private static final String INVALID_DIRECTION = "Direction must be asc or desc";
 
     @Mock
     private BootcampServicePort bootcampServicePort;
@@ -110,6 +125,90 @@ class RouterBootcampTest {
         verifyNoInteractions(bootcampServicePort);
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("validQueries")
+    void shouldReturnPageWhenQueryIsValid(String query, int page, int size,
+                                          BootcampSortField sortBy, SortDirection direction) {
+        when(bootcampServicePort.listBootcamps(page, size, sortBy, direction))
+                .thenReturn(Mono.just(BOOTCAMPS_PAGE));
+
+        getBootcamps(query)
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.content[0].id").isEqualTo(1)
+                .jsonPath("$.content[0].name").isEqualTo("Backend Java")
+                .jsonPath("$.content[0].description").isEqualTo("Reactive Java bootcamp")
+                .jsonPath("$.content[0].launchDate").isEqualTo("2027-02-01")
+                .jsonPath("$.content[0].durationDays").isEqualTo(60)
+                .jsonPath("$.content[0].capacities[0].id").isEqualTo(1)
+                .jsonPath("$.content[0].capacities[0].name").isEqualTo("Backend")
+                .jsonPath("$.content[0].capacities[0].technologies[0].id").isEqualTo(1)
+                .jsonPath("$.content[0].capacities[0].technologies[0].name").isEqualTo("Java")
+                .jsonPath("$.totalElements").isEqualTo(2)
+                .jsonPath("$.errors").doesNotExist();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("invalidQueries")
+    void shouldReturnBadRequestWhenQueryIsInvalid(String query, String param, String message) {
+        getBootcamps(query)
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.errors.length()").isEqualTo(1)
+                .jsonPath("$.errors[0].code").isEqualTo(400)
+                .jsonPath("$.errors[0].param").isEqualTo(param)
+                .jsonPath("$.errors[0].message").isEqualTo(message);
+
+        verifyNoInteractions(bootcampServicePort);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"page=abc", "page=", "size=abc", "size=1.5"})
+    void shouldReturnBadRequestWhenQueryIsNotANumber(String query) {
+        getBootcamps(query)
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.errors.length()").isEqualTo(1)
+                .jsonPath("$.errors[0].code").isEqualTo(400);
+
+        verifyNoInteractions(bootcampServicePort);
+    }
+
+    @Test
+    void shouldReturnAllErrorsWhenAllQueryParamsAreInvalid() {
+        getBootcamps("page=-1&size=0&sortBy=id&direction=up")
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.errors.length()").isEqualTo(4)
+                .jsonPath("$.errors[?(@.param == 'page')].message").isEqualTo(INVALID_PAGE)
+                .jsonPath("$.errors[?(@.param == 'size')].message").isEqualTo(SIZE_TOO_SMALL)
+                .jsonPath("$.errors[?(@.param == 'sortBy')].message").isEqualTo(INVALID_SORT_BY)
+                .jsonPath("$.errors[?(@.param == 'direction')].message").isEqualTo(INVALID_DIRECTION);
+
+        verifyNoInteractions(bootcampServicePort);
+    }
+
+    private static Stream<Arguments> validQueries() {
+        return Stream.of(
+                arguments("", 0, 10, BootcampSortField.NAME, SortDirection.ASC),
+                arguments("page=1&size=1", 1, 1, BootcampSortField.NAME, SortDirection.ASC),
+                arguments("size=50", 0, 50, BootcampSortField.NAME, SortDirection.ASC),
+                arguments("sortBy=name&direction=desc", 0, 10, BootcampSortField.NAME, SortDirection.DESC),
+                arguments("sortBy=capacityCount&direction=asc",
+                        0, 10, BootcampSortField.CAPACITY_COUNT, SortDirection.ASC));
+    }
+
+    private static Stream<Arguments> invalidQueries() {
+        return Stream.of(
+                arguments("page=-1", "page", INVALID_PAGE),
+                arguments("size=0", "size", SIZE_TOO_SMALL),
+                arguments("size=51", "size", SIZE_TOO_BIG),
+                arguments("sortBy=id", "sortBy", INVALID_SORT_BY),
+                arguments("sortBy=", "sortBy", INVALID_SORT_BY),
+                arguments("direction=up", "direction", INVALID_DIRECTION),
+                arguments("direction=", "direction", INVALID_DIRECTION));
+    }
+
     private static Stream<Arguments> validRequests() {
         return Stream.of(
                 arguments("all fields are present", aBootcampRequest().build()),
@@ -142,11 +241,22 @@ class RouterBootcampTest {
     }
 
     private WebTestClient.ResponseSpec postBootcamp(Object body) {
-        return WebTestClient.bindToRouterFunction(new RouterBootcamp().bootcampRouterFunction(bootcampHandler))
-                .build()
+        return createClient()
                 .post()
                 .uri(BOOTCAMPS_PATH)
                 .bodyValue(body)
                 .exchange();
+    }
+
+    private WebTestClient.ResponseSpec getBootcamps(String query) {
+        return createClient()
+                .get()
+                .uri(BOOTCAMPS_PATH + "?" + query)
+                .exchange();
+    }
+
+    private WebTestClient createClient() {
+        return WebTestClient.bindToRouterFunction(new RouterBootcamp().bootcampRouterFunction(bootcampHandler))
+                .build();
     }
 }

@@ -1,10 +1,16 @@
 package com.reactive.bootcamp.infrastructure.entrypoints.rest.handler;
 
 import com.reactive.bootcamp.domain.api.BootcampServicePort;
+import com.reactive.bootcamp.domain.enums.BootcampSortField;
+import com.reactive.bootcamp.domain.enums.SortDirection;
 import com.reactive.bootcamp.domain.enums.TechnicalMessage;
 import com.reactive.bootcamp.domain.exceptions.BusinessException;
 import com.reactive.bootcamp.domain.exceptions.TechnicalException;
 import com.reactive.bootcamp.domain.model.Bootcamp;
+import com.reactive.bootcamp.domain.model.BootcampDetail;
+import com.reactive.bootcamp.domain.model.PageModel;
+import com.reactive.bootcamp.domain.model.builder.PageModelBuilder;
+import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampPageResponse;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampRequest;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampResponse;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.helper.RequestHelper;
@@ -16,6 +22,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mapstruct.factory.Mappers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -27,9 +34,12 @@ import org.springframework.web.reactive.function.server.EntityResponse;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+import java.util.List;
 import java.util.stream.Stream;
 
 import static com.reactive.bootcamp.domain.model.builder.BootcampBuilder.aBootcamp;
+import static com.reactive.bootcamp.domain.model.builder.BootcampDetailBuilder.aBootcampDetail;
+import static com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.builder.BootcampPageResponseBuilder.aBootcampPageResponse;
 import static com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.builder.BootcampRequestBuilder.aBootcampRequest;
 import static com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.builder.BootcampResponseBuilder.aBootcampResponse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -48,6 +58,11 @@ class BootcampHandlerTest {
     private static final BootcampResponse BOOTCAMP_RESPONSE = aBootcampResponse().build();
     private static final TechnicalException TECHNICAL_ERROR = new TechnicalException(
             new IllegalStateException("Connection refused"), TechnicalMessage.INTERNAL_ERROR);
+    private static final PageModel<BootcampDetail> BOOTCAMPS_PAGE = PageModelBuilder.<BootcampDetail>aPageModel()
+            .withContent(List.of(aBootcampDetail().build()))
+            .build();
+    private static final BootcampPageResponse PAGE_RESPONSE = aBootcampPageResponse().build();
+    private static final MockServerRequest DEFAULT_LIST_REQUEST = MockServerRequest.builder().build();
 
     @Mock
     private BootcampServicePort bootcampServicePort;
@@ -114,6 +129,50 @@ class BootcampHandlerTest {
         assertStatus(Mono.just(VALID_REQUEST), HttpStatus.INTERNAL_SERVER_ERROR);
     }
 
+    @Test
+    void shouldReturnOkWithPageInBody() {
+        when(bootcampServicePort.listBootcamps(0, 10, BootcampSortField.NAME, SortDirection.ASC))
+                .thenReturn(Mono.just(BOOTCAMPS_PAGE));
+
+        StepVerifier.create(bootcampHandler.listBootcamps(DEFAULT_LIST_REQUEST))
+                .assertNext(response -> {
+                    EntityResponse<?> entityResponse = assertInstanceOf(EntityResponse.class, response);
+                    assertEquals(HttpStatus.OK, response.statusCode());
+                    assertEquals(PAGE_RESPONSE, entityResponse.entity());
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    void shouldSendQueryParamsToService() {
+        when(bootcampServicePort.listBootcamps(2, 5, BootcampSortField.CAPACITY_COUNT, SortDirection.DESC))
+                .thenReturn(Mono.just(BOOTCAMPS_PAGE));
+        MockServerRequest request = MockServerRequest.builder()
+                .queryParam("page", "2")
+                .queryParam("size", "5")
+                .queryParam("sortBy", "capacityCount")
+                .queryParam("direction", "desc")
+                .build();
+
+        assertListStatus(request, HttpStatus.OK);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "abc"})
+    void shouldReturnBadRequestWhenQueryParamsAreInvalid(String size) {
+        assertListStatus(MockServerRequest.builder().queryParam("size", size).build(), HttpStatus.BAD_REQUEST);
+
+        verifyNoInteractions(bootcampServicePort);
+    }
+
+    @Test
+    void shouldReturnInternalErrorWhenListFails() {
+        when(bootcampServicePort.listBootcamps(0, 10, BootcampSortField.NAME, SortDirection.ASC))
+                .thenReturn(Mono.error(TECHNICAL_ERROR));
+
+        assertListStatus(DEFAULT_LIST_REQUEST, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
     private static Stream<Arguments> businessErrors() {
         return Stream.of(
                 arguments(HttpStatus.CONFLICT, TechnicalMessage.ALREADY_EXISTS,
@@ -124,6 +183,12 @@ class BootcampHandlerTest {
 
     private void assertStatus(Mono<BootcampRequest> body, HttpStatus expectedStatus) {
         StepVerifier.create(bootcampHandler.registerBootcamp(createRequest(body)))
+                .expectNextMatches(response -> response.statusCode().equals(expectedStatus))
+                .verifyComplete();
+    }
+
+    private void assertListStatus(MockServerRequest request, HttpStatus expectedStatus) {
+        StepVerifier.create(bootcampHandler.listBootcamps(request))
                 .expectNextMatches(response -> response.statusCode().equals(expectedStatus))
                 .verifyComplete();
     }

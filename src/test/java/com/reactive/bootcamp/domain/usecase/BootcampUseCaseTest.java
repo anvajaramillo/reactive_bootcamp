@@ -1,9 +1,16 @@
 package com.reactive.bootcamp.domain.usecase;
 
+import com.reactive.bootcamp.domain.enums.BootcampSortField;
+import com.reactive.bootcamp.domain.enums.SortDirection;
 import com.reactive.bootcamp.domain.enums.TechnicalMessage;
 import com.reactive.bootcamp.domain.exceptions.BusinessException;
 import com.reactive.bootcamp.domain.exceptions.TechnicalException;
 import com.reactive.bootcamp.domain.model.Bootcamp;
+import com.reactive.bootcamp.domain.model.BootcampCapacities;
+import com.reactive.bootcamp.domain.model.BootcampDetail;
+import com.reactive.bootcamp.domain.model.Capacity;
+import com.reactive.bootcamp.domain.model.PageModel;
+import com.reactive.bootcamp.domain.model.builder.PageModelBuilder;
 import com.reactive.bootcamp.domain.spi.BootcampPersistencePort;
 import com.reactive.bootcamp.domain.spi.CapacityGateway;
 import org.junit.jupiter.api.Test;
@@ -11,12 +18,16 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.util.List;
 
 import static com.reactive.bootcamp.domain.model.builder.BootcampBuilder.aBootcamp;
+import static com.reactive.bootcamp.domain.model.builder.BootcampCapacitiesBuilder.aBootcampCapacities;
+import static com.reactive.bootcamp.domain.model.builder.BootcampDetailBuilder.aBootcampDetail;
+import static com.reactive.bootcamp.domain.model.builder.CapacityBuilder.aCapacity;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -38,6 +49,33 @@ class BootcampUseCaseTest {
             TechnicalMessage.INVALID_PARAMETERS, "One or more capacities do not exist", "capacityId");
     private static final TechnicalException TECHNICAL_ERROR = new TechnicalException(
             new IllegalStateException("Connection refused"), TechnicalMessage.INTERNAL_ERROR);
+    private static final int PAGE = 0;
+    private static final int SIZE = 10;
+    private static final Long OTHER_BOOTCAMP_ID = 2L;
+    private static final List<Long> PAGE_IDS = List.of(OTHER_BOOTCAMP_ID, BOOTCAMP_ID);
+    private static final Bootcamp OTHER_BOOTCAMP = aBootcamp()
+            .withId(OTHER_BOOTCAMP_ID)
+            .withCapacityIds(null)
+            .build();
+    private static final List<Capacity> OTHER_CAPACITIES = List.of(aCapacity().withId(2L).build());
+    private static final BootcampCapacities BOOTCAMP_CAPACITIES = aBootcampCapacities().build();
+    private static final BootcampCapacities OTHER_BOOTCAMP_CAPACITIES = aBootcampCapacities()
+            .withBootcampId(OTHER_BOOTCAMP_ID)
+            .withCapacities(OTHER_CAPACITIES)
+            .build();
+    private static final BootcampDetail BOOTCAMP_DETAIL = aBootcampDetail().build();
+    private static final BootcampDetail OTHER_BOOTCAMP_DETAIL = aBootcampDetail()
+            .withId(OTHER_BOOTCAMP_ID)
+            .withCapacities(OTHER_CAPACITIES)
+            .build();
+    private static final BootcampDetail DETAIL_WITHOUT_CAPACITIES = aBootcampDetail()
+            .withId(OTHER_BOOTCAMP_ID)
+            .withCapacities(List.of())
+            .build();
+    private static final PageModel<Bootcamp> BOOTCAMPS_PAGE = PageModelBuilder.<Bootcamp>aPageModel()
+            .withContent(List.of(OTHER_BOOTCAMP, SAVED_BOOTCAMP))
+            .build();
+    private static final PageModel<Bootcamp> EMPTY_PAGE = PageModelBuilder.<Bootcamp>aPageModel().build();
 
     @Mock
     private BootcampPersistencePort bootcampPersistencePort;
@@ -108,7 +146,75 @@ class BootcampUseCaseTest {
                 .verify();
     }
 
+    @Test
+    void shouldReturnPageInRequestedOrderWithCapacities() {
+        mockPage(Mono.just(BOOTCAMPS_PAGE));
+        when(capacityGateway.findCapacitiesByBootcampIds(PAGE_IDS))
+                .thenReturn(Flux.just(BOOTCAMP_CAPACITIES, OTHER_BOOTCAMP_CAPACITIES));
+
+        StepVerifier.create(listBootcamps())
+                .expectNext(createDetailsPage(List.of(OTHER_BOOTCAMP_DETAIL, BOOTCAMP_DETAIL)))
+                .verifyComplete();
+
+        verify(capacityGateway, times(1)).findCapacitiesByBootcampIds(PAGE_IDS);
+    }
+
+    @Test
+    void shouldReturnBootcampWithoutCapacitiesWhenCapacityDoesNotReturnIt() {
+        mockPage(Mono.just(BOOTCAMPS_PAGE));
+        when(capacityGateway.findCapacitiesByBootcampIds(PAGE_IDS)).thenReturn(Flux.just(BOOTCAMP_CAPACITIES));
+
+        StepVerifier.create(listBootcamps())
+                .expectNext(createDetailsPage(List.of(DETAIL_WITHOUT_CAPACITIES, BOOTCAMP_DETAIL)))
+                .verifyComplete();
+    }
+
+    @Test
+    void shouldNotCallCapacityWhenPageIsEmpty() {
+        mockPage(Mono.just(EMPTY_PAGE));
+
+        StepVerifier.create(listBootcamps())
+                .expectNext(createDetailsPage(List.of()))
+                .verifyComplete();
+
+        verifyNoInteractions(capacityGateway);
+    }
+
+    @Test
+    void shouldNotCallCapacityWhenPageCannotBeRead() {
+        mockPage(Mono.error(TECHNICAL_ERROR));
+
+        StepVerifier.create(listBootcamps())
+                .expectErrorMatches(error -> error == TECHNICAL_ERROR)
+                .verify();
+
+        verifyNoInteractions(capacityGateway);
+    }
+
+    @Test
+    void shouldReturnErrorWhenCapacitiesCannotBeRead() {
+        mockPage(Mono.just(BOOTCAMPS_PAGE));
+        when(capacityGateway.findCapacitiesByBootcampIds(PAGE_IDS)).thenReturn(Flux.error(TECHNICAL_ERROR));
+
+        StepVerifier.create(listBootcamps())
+                .expectErrorMatches(error -> error == TECHNICAL_ERROR)
+                .verify();
+    }
+
     private void mockAssociation(Mono<Void> result) {
         when(capacityGateway.associateCapacities(BOOTCAMP_ID, CAPACITY_IDS)).thenReturn(result);
+    }
+
+    private void mockPage(Mono<PageModel<Bootcamp>> page) {
+        when(bootcampPersistencePort.findPage(PAGE, SIZE, BootcampSortField.NAME, SortDirection.ASC))
+                .thenReturn(page);
+    }
+
+    private Mono<PageModel<BootcampDetail>> listBootcamps() {
+        return bootcampUseCase.listBootcamps(PAGE, SIZE, BootcampSortField.NAME, SortDirection.ASC);
+    }
+
+    private PageModel<BootcampDetail> createDetailsPage(List<BootcampDetail> details) {
+        return PageModelBuilder.<BootcampDetail>aPageModel().withContent(details).build();
     }
 }

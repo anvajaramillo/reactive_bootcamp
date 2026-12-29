@@ -2,6 +2,7 @@ package com.reactive.bootcamp.infrastructure.entrypoints.rest.handler;
 
 import com.reactive.bootcamp.domain.api.BootcampServicePort;
 import com.reactive.bootcamp.domain.enums.TechnicalMessage;
+import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampListRequest;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampRequest;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.factory.ResponseFactory;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.helper.RequestHelper;
@@ -16,6 +17,15 @@ import reactor.core.publisher.Mono;
 @RequiredArgsConstructor
 public class BootcampHandler {
 
+    private static final String PAGE_PARAM = "page";
+    private static final String SIZE_PARAM = "size";
+    private static final String SORT_BY_PARAM = "sortBy";
+    private static final String DIRECTION_PARAM = "direction";
+    private static final int DEFAULT_PAGE = 0;
+    private static final int DEFAULT_SIZE = 10;
+    private static final String DEFAULT_SORT_BY = "name";
+    private static final String DEFAULT_DIRECTION = "asc";
+
     private final BootcampServicePort bootcampServicePort;
     private final BootcampMapper bootcampMapper;
     private final RequestHelper requestHelper;
@@ -29,5 +39,28 @@ public class BootcampHandler {
                 .flatMap(response -> ResponseFactory.buildSuccessResponse(
                         TechnicalMessage.CREATED, messageId, response))
                 .onErrorResume(ex -> ErrorHandler.handle(ex, messageId));
+    }
+
+    public Mono<ServerResponse> listBootcamps(ServerRequest request) {
+        String messageId = requestHelper.getMessageId(request);
+        return Mono.fromCallable(() -> buildListRequest(request))
+                .doOnNext(requestHelper::validate)
+                .flatMap(listRequest -> bootcampServicePort.listBootcamps(
+                        listRequest.page(),
+                        listRequest.size(),
+                        bootcampMapper.toSortField(listRequest.sortBy()),
+                        bootcampMapper.toSortDirection(listRequest.direction())))
+                .map(bootcampMapper::toPageResponse)
+                .flatMap(response -> ResponseFactory.buildSuccessResponse(
+                        TechnicalMessage.OK, messageId, response))
+                .onErrorResume(ex -> ErrorHandler.handle(ex, messageId));
+    }
+
+    private BootcampListRequest buildListRequest(ServerRequest request) {
+        return new BootcampListRequest(
+                requestHelper.getQueryInt(request, PAGE_PARAM, DEFAULT_PAGE),
+                requestHelper.getQueryInt(request, SIZE_PARAM, DEFAULT_SIZE),
+                request.queryParam(SORT_BY_PARAM).orElse(DEFAULT_SORT_BY),
+                request.queryParam(DIRECTION_PARAM).orElse(DEFAULT_DIRECTION));
     }
 }

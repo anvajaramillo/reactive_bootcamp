@@ -1,5 +1,6 @@
 package com.reactive.bootcamp.infrastructure.entrypoints.rest;
 
+import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampPageResponse;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampRequest;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampResponse;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.handler.BootcampHandler;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.ServerResponse;
 
+import static org.springframework.web.reactive.function.server.RequestPredicates.GET;
 import static org.springframework.web.reactive.function.server.RequestPredicates.POST;
 import static org.springframework.web.reactive.function.server.RouterFunctions.route;
 
@@ -60,9 +62,57 @@ public class RouterBootcamp {
                                     content = @Content(
                                             mediaType = MediaType.APPLICATION_JSON_VALUE,
                                             schema = @Schema(implementation = APIResponse.class)))
+                    })),
+            @RouterOperation(path = BOOTCAMPS_PATH, method = RequestMethod.GET, operation = @Operation(
+                    operationId = "listBootcamps",
+                    summary = "List bootcamps with their capacities and technologies",
+                    tags = "Bootcamps",
+                    parameters = {
+                            @Parameter(
+                                    in = ParameterIn.HEADER,
+                                    name = "x-message-id",
+                                    description = "Request identifier. Generated when it is not sent"),
+                            @Parameter(
+                                    in = ParameterIn.QUERY,
+                                    name = "page",
+                                    description = "Page number, starting at 0",
+                                    schema = @Schema(type = "integer", defaultValue = "0", minimum = "0")),
+                            @Parameter(
+                                    in = ParameterIn.QUERY,
+                                    name = "size",
+                                    description = "Bootcamps per page",
+                                    schema = @Schema(type = "integer", defaultValue = "10",
+                                            minimum = "1", maximum = "50")),
+                            @Parameter(
+                                    in = ParameterIn.QUERY,
+                                    name = "sortBy",
+                                    description = "Field used to sort",
+                                    schema = @Schema(type = "string", defaultValue = "name",
+                                            allowableValues = {"name", "capacityCount"})),
+                            @Parameter(
+                                    in = ParameterIn.QUERY,
+                                    name = "direction",
+                                    description = "Sort direction",
+                                    schema = @Schema(type = "string", defaultValue = "asc",
+                                            allowableValues = {"asc", "desc"}))
+                    },
+                    responses = {
+                            @ApiResponse(responseCode = "200", description = "Page of bootcamps",
+                                    content = @Content(
+                                            mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                            schema = @Schema(implementation = BootcampPageResponse.class))),
+                            @ApiResponse(responseCode = "400", description = "Invalid request",
+                                    content = @Content(
+                                            mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                            schema = @Schema(implementation = APIResponse.class))),
+                            @ApiResponse(responseCode = "500", description = "Unexpected error",
+                                    content = @Content(
+                                            mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                            schema = @Schema(implementation = APIResponse.class)))
                     }))
     })
     public RouterFunction<ServerResponse> bootcampRouterFunction(BootcampHandler bootcampHandler) {
-        return route(POST(BOOTCAMPS_PATH), bootcampHandler::registerBootcamp);
+        return route(POST(BOOTCAMPS_PATH), bootcampHandler::registerBootcamp)
+                .andRoute(GET(BOOTCAMPS_PATH), bootcampHandler::listBootcamps);
     }
 }

@@ -3,12 +3,17 @@ package com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity;
 import com.reactive.bootcamp.domain.enums.TechnicalMessage;
 import com.reactive.bootcamp.domain.exceptions.BusinessException;
 import com.reactive.bootcamp.domain.exceptions.TechnicalException;
+import com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.mapper.BootcampCapacitiesMapper;
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.retry.Retry;
+import io.github.resilience4j.retry.RetryConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mapstruct.factory.Mappers;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -27,7 +32,9 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
+import static com.reactive.bootcamp.domain.model.builder.BootcampCapacitiesBuilder.aBootcampCapacities;
 import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.config.CapacityResilienceConfig.CAPACITY_INSTANCE;
+import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.dto.builder.BootcampCapacitiesResponseBuilder.aBootcampCapacitiesResponse;
 import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.dto.builder.CapacityBootcampRequestBuilder.aCapacityBootcampRequest;
 import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.dto.builder.CapacityBootcampsRequestBuilder.aCapacityBootcampsRequest;
 import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.dto.builder.CapacityErrorResponseBuilder.aCapacityErrorResponse;
@@ -46,6 +53,12 @@ class CapacityAdapterTest {
                     aCapacityBootcampRequest().withCapacityId(4L).build(),
                     aCapacityBootcampRequest().withCapacityId(6L).build()))
             .build());
+    private static final Long OTHER_BOOTCAMP_ID = 2L;
+    private static final List<Long> BOOTCAMP_IDS = List.of(BOOTCAMP_ID, OTHER_BOOTCAMP_ID);
+    private static final String CAPACITIES_BODY = JSON_MAPPER.writeValueAsString(List.of(
+            aBootcampCapacitiesResponse().build(),
+            aBootcampCapacitiesResponse().withBootcampId(OTHER_BOOTCAMP_ID).build()));
+    private static final RetryConfig SINGLE_ATTEMPT = RetryConfig.custom().maxAttempts(1).build();
 
     @Test
     void shouldSendAllCapacitiesInOneRequest() {
@@ -102,6 +115,35 @@ class CapacityAdapterTest {
                 .verify();
     }
 
+    @Test
+    void shouldReturnCapacitiesOfAllBootcampsInOneRequest() {
+        AtomicReference<ClientRequest> sentRequest = new AtomicReference<>();
+        CapacityAdapter capacityAdapter = createAdapter(request -> {
+            sentRequest.set(request);
+            return Mono.just(createJsonResponse(HttpStatus.OK, CAPACITIES_BODY));
+        });
+
+        StepVerifier.create(capacityAdapter.findCapacitiesByBootcampIds(BOOTCAMP_IDS))
+                .expectNext(aBootcampCapacities().build())
+                .expectNext(aBootcampCapacities().withBootcampId(OTHER_BOOTCAMP_ID).build())
+                .verifyComplete();
+
+        assertEquals(HttpMethod.GET, sentRequest.get().method());
+        assertEquals("/capacities/bootcamps", sentRequest.get().url().getPath());
+        assertEquals("bootcampIds=1,2", sentRequest.get().url().getQuery());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = HttpStatus.class, names = {"BAD_REQUEST", "INTERNAL_SERVER_ERROR"})
+    void shouldReturnTechnicalExceptionWhenCapacitiesCannotBeRead(HttpStatus status) {
+        CapacityAdapter capacityAdapter = createAdapter(
+                request -> Mono.just(ClientResponse.create(status).build()));
+
+        StepVerifier.create(capacityAdapter.findCapacitiesByBootcampIds(BOOTCAMP_IDS))
+                .expectErrorSatisfies(this::assertTechnicalException)
+                .verify();
+    }
+
     private static Stream<Arguments> capacityErrors() {
         return Stream.of(
                 arguments(HttpStatus.BAD_REQUEST, TechnicalMessage.INVALID_PARAMETERS,
@@ -116,15 +158,20 @@ class CapacityAdapterTest {
 
     private CapacityAdapter createAdapter(ExchangeFunction exchangeFunction) {
         return new CapacityAdapter(WebClient.builder().exchangeFunction(exchangeFunction).build(),
-                CircuitBreaker.ofDefaults(CAPACITY_INSTANCE), Bulkhead.ofDefaults(CAPACITY_INSTANCE));
+                CircuitBreaker.ofDefaults(CAPACITY_INSTANCE), Bulkhead.ofDefaults(CAPACITY_INSTANCE),
+                Retry.of(CAPACITY_INSTANCE, SINGLE_ATTEMPT), Mappers.getMapper(BootcampCapacitiesMapper.class));
     }
 
     private ClientResponse createErrorResponse(HttpStatus status, String param, String message) {
+        return createJsonResponse(status, JSON_MAPPER.writeValueAsString(aCapacityErrorResponse()
+                .withErrors(List.of(anErrorDetail().withParam(param).withMessage(message).build()))
+                .build()));
+    }
+
+    private ClientResponse createJsonResponse(HttpStatus status, String body) {
         return ClientResponse.create(status)
                 .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
-                .body(JSON_MAPPER.writeValueAsString(aCapacityErrorResponse()
-                        .withErrors(List.of(anErrorDetail().withParam(param).withMessage(message).build()))
-                        .build()))
+                .body(body)
                 .build();
     }
 
