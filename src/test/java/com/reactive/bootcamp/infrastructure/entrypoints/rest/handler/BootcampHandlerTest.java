@@ -1,0 +1,134 @@
+package com.reactive.bootcamp.infrastructure.entrypoints.rest.handler;
+
+import com.reactive.bootcamp.domain.api.BootcampServicePort;
+import com.reactive.bootcamp.domain.enums.TechnicalMessage;
+import com.reactive.bootcamp.domain.exceptions.BusinessException;
+import com.reactive.bootcamp.domain.exceptions.TechnicalException;
+import com.reactive.bootcamp.domain.model.Bootcamp;
+import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampRequest;
+import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampResponse;
+import com.reactive.bootcamp.infrastructure.entrypoints.rest.helper.RequestHelper;
+import com.reactive.bootcamp.infrastructure.entrypoints.rest.mapper.BootcampMapper;
+import com.reactive.bootcamp.infrastructure.entrypoints.rest.util.APIResponse;
+import jakarta.validation.Validation;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.mapstruct.factory.Mappers;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.Spy;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.reactive.function.server.MockServerRequest;
+import org.springframework.web.reactive.function.server.EntityResponse;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
+
+import java.util.stream.Stream;
+
+import static com.reactive.bootcamp.domain.model.builder.BootcampBuilder.aBootcamp;
+import static com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.builder.BootcampRequestBuilder.aBootcampRequest;
+import static com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.builder.BootcampResponseBuilder.aBootcampResponse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class BootcampHandlerTest {
+
+    private static final BootcampRequest VALID_REQUEST = aBootcampRequest().build();
+    private static final BootcampRequest INVALID_REQUEST = aBootcampRequest().withName("").build();
+    private static final Bootcamp NEW_BOOTCAMP = aBootcamp().withId(null).build();
+    private static final Bootcamp REGISTERED_BOOTCAMP = aBootcamp().build();
+    private static final BootcampResponse BOOTCAMP_RESPONSE = aBootcampResponse().build();
+    private static final TechnicalException TECHNICAL_ERROR = new TechnicalException(
+            new IllegalStateException("Connection refused"), TechnicalMessage.INTERNAL_ERROR);
+
+    @Mock
+    private BootcampServicePort bootcampServicePort;
+
+    @Spy
+    private BootcampMapper bootcampMapper = Mappers.getMapper(BootcampMapper.class);
+
+    @Spy
+    private RequestHelper requestHelper = new RequestHelper(
+            Validation.buildDefaultValidatorFactory().getValidator());
+
+    @InjectMocks
+    private BootcampHandler bootcampHandler;
+
+    @Test
+    void shouldReturnCreatedWithBootcampInBody() {
+        when(bootcampServicePort.registerBootcamp(NEW_BOOTCAMP)).thenReturn(Mono.just(REGISTERED_BOOTCAMP));
+
+        StepVerifier.create(bootcampHandler.registerBootcamp(createRequest(Mono.just(VALID_REQUEST))))
+                .assertNext(response -> {
+                    EntityResponse<?> entityResponse = assertInstanceOf(EntityResponse.class, response);
+                    assertEquals(HttpStatus.CREATED, response.statusCode());
+                    assertEquals(BOOTCAMP_RESPONSE, entityResponse.entity());
+                })
+                .verifyComplete();
+    }
+
+    @ParameterizedTest(name = "{0}: {3}")
+    @MethodSource("businessErrors")
+    void shouldReturnBusinessErrorInBody(HttpStatus status, TechnicalMessage technicalMessage,
+                                         String param, String message) {
+        when(bootcampServicePort.registerBootcamp(NEW_BOOTCAMP))
+                .thenReturn(Mono.error(new BusinessException(technicalMessage, message, param)));
+
+        StepVerifier.create(bootcampHandler.registerBootcamp(createRequest(Mono.just(VALID_REQUEST))))
+                .assertNext(response -> {
+                    EntityResponse<?> entityResponse = assertInstanceOf(EntityResponse.class, response);
+                    APIResponse body = assertInstanceOf(APIResponse.class, entityResponse.entity());
+                    assertEquals(status, response.statusCode());
+                    assertEquals(param, body.errors().getFirst().param());
+                    assertEquals(message, body.errors().getFirst().message());
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenFieldsAreInvalid() {
+        assertStatus(Mono.just(INVALID_REQUEST), HttpStatus.BAD_REQUEST);
+
+        verifyNoInteractions(bootcampServicePort);
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenBodyIsMissing() {
+        assertStatus(Mono.empty(), HttpStatus.BAD_REQUEST);
+
+        verifyNoInteractions(bootcampServicePort);
+    }
+
+    @Test
+    void shouldReturnInternalErrorWhenServiceFails() {
+        when(bootcampServicePort.registerBootcamp(NEW_BOOTCAMP)).thenReturn(Mono.error(TECHNICAL_ERROR));
+
+        assertStatus(Mono.just(VALID_REQUEST), HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    private static Stream<Arguments> businessErrors() {
+        return Stream.of(
+                arguments(HttpStatus.CONFLICT, TechnicalMessage.ALREADY_EXISTS,
+                        "name", "Bootcamp name already exists"),
+                arguments(HttpStatus.BAD_REQUEST, TechnicalMessage.INVALID_PARAMETERS,
+                        "capacityId", "One or more capacities do not exist"));
+    }
+
+    private void assertStatus(Mono<BootcampRequest> body, HttpStatus expectedStatus) {
+        StepVerifier.create(bootcampHandler.registerBootcamp(createRequest(body)))
+                .expectNextMatches(response -> response.statusCode().equals(expectedStatus))
+                .verifyComplete();
+    }
+
+    private MockServerRequest createRequest(Mono<BootcampRequest> body) {
+        return MockServerRequest.builder().body(body);
+    }
+}

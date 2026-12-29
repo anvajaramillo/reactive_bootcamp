@@ -10,26 +10,29 @@ spring:
     password: ${DB_PASSWORD:db_pass}
 
 capacity-service:
-  base-url: ${TECHNOLOGY_BASE_URL:http://localhost:8082}
+  base-url: ${CAPACITY_BASE_URL:http://localhost:8082}
+  timeout: 5s
 
 resilience4j:
   circuitbreaker:
     instances:
-      technology:
+      capacity:
         sliding-window-type: COUNT_BASED
         sliding-window-size: 10
         minimum-number-of-calls: 5
         failure-rate-threshold: 50
         wait-duration-in-open-state: 25s
         permitted-number-of-calls-in-half-open-state: 3
+        ignore-exceptions:
+          - com.reactive.bootcamp.domain.exceptions.BusinessException
   bulkhead:
     instances:
-      technology:
+      capacity:
         max-concurrent-calls: 10
         max-wait-duration: 0
   retry:
     instances:
-      technology:
+      capacity:
         max-attempts: 3
         wait-duration: 500ms
         enable-exponential-backoff: true

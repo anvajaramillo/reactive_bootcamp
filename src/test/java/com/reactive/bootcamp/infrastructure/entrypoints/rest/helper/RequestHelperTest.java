@@ -1,0 +1,89 @@
+package com.reactive.bootcamp.infrastructure.entrypoints.rest.helper;
+
+import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampRequest;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.Validation;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.reactive.function.server.MockServerRequest;
+import org.springframework.web.server.ServerWebInputException;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
+
+import java.util.UUID;
+
+import static com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.builder.BootcampRequestBuilder.aBootcampRequest;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class RequestHelperTest {
+
+    private static final String MESSAGE_ID = "test-001";
+    private static final BootcampRequest VALID_REQUEST = aBootcampRequest().build();
+    private static final BootcampRequest INVALID_REQUEST = aBootcampRequest().withName("").build();
+
+    private final RequestHelper requestHelper = new RequestHelper(
+            Validation.buildDefaultValidatorFactory().getValidator());
+
+    @Test
+    void shouldReturnBodyWhenItIsValid() {
+        StepVerifier.create(getValidBody(Mono.just(VALID_REQUEST)))
+                .expectNext(VALID_REQUEST)
+                .verifyComplete();
+    }
+
+    @Test
+    void shouldReturnValidationErrorWhenBodyIsInvalid() {
+        StepVerifier.create(getValidBody(Mono.just(INVALID_REQUEST)))
+                .expectError(ConstraintViolationException.class)
+                .verify();
+    }
+
+    @Test
+    void shouldReturnInputErrorWhenBodyIsMissing() {
+        StepVerifier.create(getValidBody(Mono.empty()))
+                .expectErrorSatisfies(error -> {
+                    ServerWebInputException exception = assertInstanceOf(ServerWebInputException.class, error);
+                    assertEquals("Request body is required", exception.getReason());
+                })
+                .verify();
+    }
+
+    @Test
+    void shouldAcceptValidBody() {
+        assertDoesNotThrow(() -> requestHelper.validate(VALID_REQUEST));
+    }
+
+    @Test
+    void shouldThrowExceptionWithViolationsWhenBodyIsInvalid() {
+        ConstraintViolationException exception = assertThrows(
+                ConstraintViolationException.class, () -> requestHelper.validate(INVALID_REQUEST));
+
+        assertEquals(1, exception.getConstraintViolations().size());
+        ConstraintViolation<?> violation = exception.getConstraintViolations().iterator().next();
+        assertEquals("name", violation.getPropertyPath().toString());
+        assertEquals("Bootcamp name is required", violation.getMessage());
+    }
+
+    @Test
+    void shouldReturnMessageIdFromHeader() {
+        MockServerRequest request = MockServerRequest.builder().header("x-message-id", MESSAGE_ID).build();
+
+        assertEquals(MESSAGE_ID, requestHelper.getMessageId(request));
+    }
+
+    @Test
+    void shouldGenerateMessageIdWhenHeaderIsMissing() {
+        MockServerRequest request = MockServerRequest.builder().build();
+
+        String messageId = requestHelper.getMessageId(request);
+
+        assertDoesNotThrow(() -> UUID.fromString(messageId));
+    }
+
+    private Mono<BootcampRequest> getValidBody(Mono<BootcampRequest> body) {
+        return requestHelper.getValidBody(MockServerRequest.builder().body(body), BootcampRequest.class);
+    }
+}
