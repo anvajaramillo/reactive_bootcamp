@@ -26,10 +26,12 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import static com.reactive.bootcamp.domain.model.builder.BootcampBuilder.aBootcamp;
@@ -62,6 +64,8 @@ class RouterBootcampTest {
     private static final Long BOOTCAMP_ID = 1L;
     private static final BusinessException BOOTCAMP_NOT_FOUND = new BusinessException(
             TechnicalMessage.NOT_FOUND, "Bootcamp not found", "id");
+    private static final Set<Long> BOOTCAMP_IDS = Set.of(BOOTCAMP_ID, 2L);
+    private static final Bootcamp SAVED_BOOTCAMP = aBootcamp().withCapacityIds(null).build();
 
     @Mock
     private BootcampServicePort bootcampServicePort;
@@ -227,6 +231,60 @@ class RouterBootcampTest {
                 .jsonPath("$.errors[0].code").isEqualTo(404)
                 .jsonPath("$.errors[0].param").isEqualTo("id")
                 .jsonPath("$.errors[0].message").isEqualTo("Bootcamp not found");
+    }
+
+    @Test
+    void shouldReturnBootcampsWithoutCapacityIdsWhenBootcampIdsAreValid() {
+        when(bootcampServicePort.findBootcampsByIds(BOOTCAMP_IDS)).thenReturn(Flux.just(SAVED_BOOTCAMP));
+
+        getBootcamps("bootcampIds=1,2")
+                .expectStatus().isOk()
+                .expectHeader().exists("x-message-id")
+                .expectBody()
+                .jsonPath("$.length()").isEqualTo(1)
+                .jsonPath("$[0].id").isEqualTo(1)
+                .jsonPath("$[0].name").isEqualTo("Backend Java")
+                .jsonPath("$[0].description").isEqualTo("Reactive Java bootcamp")
+                .jsonPath("$[0].launchDate").isEqualTo("2027-02-01")
+                .jsonPath("$[0].durationDays").isEqualTo(60)
+                .jsonPath("$[0].capacityIds").doesNotExist();
+    }
+
+    @Test
+    void shouldReturnEmptyListWhenBootcampsDoNotExist() {
+        when(bootcampServicePort.findBootcampsByIds(BOOTCAMP_IDS)).thenReturn(Flux.empty());
+
+        getBootcamps("bootcampIds=1,2")
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.length()").isEqualTo(0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"bootcampIds", "bootcampIds=", "bootcampIds=abc", "bootcampIds=1,abc", "bootcampIds=1.5"})
+    void shouldReturnBadRequestWhenBootcampIdsAreNotNumbers(String query) {
+        getBootcamps(query)
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.errors.length()").isEqualTo(1)
+                .jsonPath("$.errors[0].code").isEqualTo(400)
+                .jsonPath("$.errors[0].message")
+                .isEqualTo("400 BAD_REQUEST \"Ids must be numbers separated by commas\"");
+
+        verifyNoInteractions(bootcampServicePort);
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenThereAreNoBootcampIds() {
+        getBootcamps("bootcampIds=,")
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.errors.length()").isEqualTo(1)
+                .jsonPath("$.errors[0].code").isEqualTo(400)
+                .jsonPath("$.errors[0].param").isEqualTo("bootcampIds")
+                .jsonPath("$.errors[0].message").isEqualTo("Bootcamp ids are required");
+
+        verifyNoInteractions(bootcampServicePort);
     }
 
     private static Stream<Arguments> validQueries() {

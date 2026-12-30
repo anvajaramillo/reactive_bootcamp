@@ -27,10 +27,12 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.repository.query.FluentQuery;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
@@ -66,6 +68,7 @@ class BootcampPersistenceAdapterTest {
             .withSize(SIZE)
             .withTotalElements(TOTAL_ELEMENTS)
             .build();
+    private static final Set<Long> BOOTCAMP_IDS = Set.of(BOOTCAMP_ID, 2L);
 
     @Mock
     private BootcampRepository bootcampRepository;
@@ -187,6 +190,24 @@ class BootcampPersistenceAdapterTest {
         when(bootcampRepository.findById(BOOTCAMP_ID)).thenReturn(Mono.error(DATABASE_ERROR));
 
         StepVerifier.create(bootcampPersistenceAdapter.findById(BOOTCAMP_ID))
+                .expectErrorSatisfies(this::assertTechnicalException)
+                .verify();
+    }
+
+    @Test
+    void shouldReturnOnlyExistingBootcampsByIds() {
+        when(bootcampRepository.findAllById(BOOTCAMP_IDS)).thenReturn(Flux.just(BOOTCAMP_ENTITY));
+
+        StepVerifier.create(bootcampPersistenceAdapter.findByIds(BOOTCAMP_IDS))
+                .expectNext(SAVED_BOOTCAMP)
+                .verifyComplete();
+    }
+
+    @Test
+    void shouldReturnTechnicalExceptionWhenFindByIdsFails() {
+        when(bootcampRepository.findAllById(BOOTCAMP_IDS)).thenReturn(Flux.error(DATABASE_ERROR));
+
+        StepVerifier.create(bootcampPersistenceAdapter.findByIds(BOOTCAMP_IDS))
                 .expectErrorSatisfies(this::assertTechnicalException)
                 .verify();
     }

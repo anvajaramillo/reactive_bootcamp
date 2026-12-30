@@ -24,6 +24,7 @@ import org.springframework.web.reactive.function.server.ServerResponse;
 import static org.springframework.web.reactive.function.server.RequestPredicates.DELETE;
 import static org.springframework.web.reactive.function.server.RequestPredicates.GET;
 import static org.springframework.web.reactive.function.server.RequestPredicates.POST;
+import static org.springframework.web.reactive.function.server.RequestPredicates.queryParam;
 import static org.springframework.web.reactive.function.server.RouterFunctions.route;
 
 @Configuration
@@ -31,6 +32,7 @@ public class RouterBootcamp {
 
     private static final String BOOTCAMPS_PATH = "/bootcamps";
     private static final String BOOTCAMP_PATH = BOOTCAMPS_PATH + "/{id}";
+    private static final String BOOTCAMP_IDS_PARAM = "bootcampIds";
 
     @Bean
     @RouterOperations({
@@ -67,13 +69,22 @@ public class RouterBootcamp {
                     })),
             @RouterOperation(path = BOOTCAMPS_PATH, method = RequestMethod.GET, operation = @Operation(
                     operationId = "listBootcamps",
-                    summary = "List bootcamps with their capacities and technologies",
+                    summary = "List bootcamps with their capacities and technologies, or find bootcamps by ids",
+                    description = "Without bootcampIds it returns a page of bootcamps. "
+                            + "With bootcampIds it returns the list of existing bootcamps, without capacities, "
+                            + "and ignores the other parameters",
                     tags = "Bootcamps",
                     parameters = {
                             @Parameter(
                                     in = ParameterIn.HEADER,
                                     name = "x-message-id",
                                     description = "Request identifier. Generated when it is not sent"),
+                            @Parameter(
+                                    in = ParameterIn.QUERY,
+                                    name = BOOTCAMP_IDS_PARAM,
+                                    description = "Bootcamp ids separated by commas",
+                                    example = "1,2",
+                                    schema = @Schema(type = "string")),
                             @Parameter(
                                     in = ParameterIn.QUERY,
                                     name = "page",
@@ -99,10 +110,11 @@ public class RouterBootcamp {
                                             allowableValues = {"asc", "desc"}))
                     },
                     responses = {
-                            @ApiResponse(responseCode = "200", description = "Page of bootcamps",
+                            @ApiResponse(responseCode = "200", description = "Page of bootcamps or list of bootcamps",
                                     content = @Content(
                                             mediaType = MediaType.APPLICATION_JSON_VALUE,
-                                            schema = @Schema(implementation = BootcampPageResponse.class))),
+                                            schema = @Schema(oneOf = {
+                                                    BootcampPageResponse.class, BootcampResponse[].class}))),
                             @ApiResponse(responseCode = "400", description = "Invalid request",
                                     content = @Content(
                                             mediaType = MediaType.APPLICATION_JSON_VALUE,
@@ -146,6 +158,8 @@ public class RouterBootcamp {
     })
     public RouterFunction<ServerResponse> bootcampRouterFunction(BootcampHandler bootcampHandler) {
         return route(POST(BOOTCAMPS_PATH), bootcampHandler::registerBootcamp)
+                .andRoute(GET(BOOTCAMPS_PATH).and(queryParam(BOOTCAMP_IDS_PARAM, value -> true)),
+                        bootcampHandler::findBootcampsByIds)
                 .andRoute(GET(BOOTCAMPS_PATH), bootcampHandler::listBootcamps)
                 .andRoute(DELETE(BOOTCAMP_PATH), bootcampHandler::deleteBootcamp);
     }

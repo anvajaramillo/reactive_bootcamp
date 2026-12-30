@@ -32,10 +32,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.reactive.function.server.MockServerRequest;
 import org.springframework.web.reactive.function.server.EntityResponse;
 import org.springframework.web.reactive.function.server.ServerResponse;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import static com.reactive.bootcamp.domain.model.builder.BootcampBuilder.aBootcamp;
@@ -70,6 +72,10 @@ class BootcampHandlerTest {
     private static final Long BOOTCAMP_ID = 1L;
     private static final BusinessException BOOTCAMP_NOT_FOUND = new BusinessException(
             TechnicalMessage.NOT_FOUND, "Bootcamp not found", "id");
+    private static final Set<Long> BOOTCAMP_IDS = Set.of(BOOTCAMP_ID, 2L);
+    private static final Bootcamp SAVED_BOOTCAMP = aBootcamp().withCapacityIds(null).build();
+    private static final List<BootcampResponse> BOOTCAMPS_RESPONSE = List.of(
+            aBootcampResponse().withCapacityIds(null).build());
 
     @Mock
     private BootcampServicePort bootcampServicePort;
@@ -215,6 +221,43 @@ class BootcampHandlerTest {
         assertDeleteStatus("1", HttpStatus.INTERNAL_SERVER_ERROR);
     }
 
+    @Test
+    void shouldReturnOkWithBootcampsInBody() {
+        when(bootcampServicePort.findBootcampsByIds(BOOTCAMP_IDS)).thenReturn(Flux.just(SAVED_BOOTCAMP));
+
+        StepVerifier.create(findBootcamps("1,2"))
+                .assertNext(response -> {
+                    EntityResponse<?> entityResponse = assertInstanceOf(EntityResponse.class, response);
+                    assertEquals(HttpStatus.OK, response.statusCode());
+                    assertEquals(BOOTCAMPS_RESPONSE, entityResponse.entity());
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    void shouldSendRepeatedIdsOnlyOnce() {
+        when(bootcampServicePort.findBootcampsByIds(BOOTCAMP_IDS)).thenReturn(Flux.just(SAVED_BOOTCAMP));
+
+        assertFindStatus("1,2,1", HttpStatus.OK);
+
+        verify(bootcampServicePort, times(1)).findBootcampsByIds(BOOTCAMP_IDS);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1,abc", ","})
+    void shouldReturnBadRequestWhenBootcampIdsAreInvalid(String bootcampIds) {
+        assertFindStatus(bootcampIds, HttpStatus.BAD_REQUEST);
+
+        verifyNoInteractions(bootcampServicePort);
+    }
+
+    @Test
+    void shouldReturnInternalErrorWhenBootcampsCannotBeFound() {
+        when(bootcampServicePort.findBootcampsByIds(BOOTCAMP_IDS)).thenReturn(Flux.error(TECHNICAL_ERROR));
+
+        assertFindStatus("1,2", HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
     private static Stream<Arguments> businessErrors() {
         return Stream.of(
                 arguments(HttpStatus.CONFLICT, TechnicalMessage.ALREADY_EXISTS,
@@ -247,5 +290,16 @@ class BootcampHandlerTest {
 
     private Mono<ServerResponse> deleteBootcamp(String id) {
         return bootcampHandler.deleteBootcamp(MockServerRequest.builder().pathVariable("id", id).build());
+    }
+
+    private void assertFindStatus(String bootcampIds, HttpStatus expectedStatus) {
+        StepVerifier.create(findBootcamps(bootcampIds))
+                .expectNextMatches(response -> response.statusCode().equals(expectedStatus))
+                .verifyComplete();
+    }
+
+    private Mono<ServerResponse> findBootcamps(String bootcampIds) {
+        return bootcampHandler.findBootcampsByIds(
+                MockServerRequest.builder().queryParam("bootcampIds", bootcampIds).build());
     }
 }

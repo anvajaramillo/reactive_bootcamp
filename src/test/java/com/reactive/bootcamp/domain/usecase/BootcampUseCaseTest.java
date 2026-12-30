@@ -24,6 +24,7 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.util.List;
+import java.util.Set;
 
 import static com.reactive.bootcamp.domain.model.builder.BootcampBuilder.aBootcamp;
 import static com.reactive.bootcamp.domain.model.builder.BootcampCapacitiesBuilder.aBootcampCapacities;
@@ -80,6 +81,7 @@ class BootcampUseCaseTest {
             .withContent(List.of(OTHER_BOOTCAMP, SAVED_BOOTCAMP))
             .build();
     private static final PageModel<Bootcamp> EMPTY_PAGE = PageModelBuilder.<Bootcamp>aPageModel().build();
+    private static final Set<Long> BOOTCAMP_IDS = Set.of(BOOTCAMP_ID, OTHER_BOOTCAMP_ID);
 
     @Mock
     private BootcampPersistencePort bootcampPersistencePort;
@@ -261,6 +263,26 @@ class BootcampUseCaseTest {
         when(bootcampPersistencePort.deleteById(BOOTCAMP_ID)).thenReturn(Mono.error(TECHNICAL_ERROR));
 
         assertDeleteFails();
+    }
+
+    @Test
+    void shouldReturnBootcampsByIdsWithoutCallingCapacity() {
+        when(bootcampPersistencePort.findByIds(BOOTCAMP_IDS)).thenReturn(Flux.just(SAVED_BOOTCAMP, OTHER_BOOTCAMP));
+
+        StepVerifier.create(bootcampUseCase.findBootcampsByIds(BOOTCAMP_IDS))
+                .expectNext(SAVED_BOOTCAMP, OTHER_BOOTCAMP)
+                .verifyComplete();
+
+        verifyNoInteractions(capacityGateway);
+    }
+
+    @Test
+    void shouldReturnErrorWhenBootcampsCannotBeFoundByIds() {
+        when(bootcampPersistencePort.findByIds(BOOTCAMP_IDS)).thenReturn(Flux.error(TECHNICAL_ERROR));
+
+        StepVerifier.create(bootcampUseCase.findBootcampsByIds(BOOTCAMP_IDS))
+                .expectErrorMatches(error -> error == TECHNICAL_ERROR)
+                .verify();
     }
 
     private void mockAssociation(Mono<Void> result) {

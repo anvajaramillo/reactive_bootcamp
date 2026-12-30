@@ -13,10 +13,12 @@ import com.reactive.bootcamp.domain.model.PageModel;
 import com.reactive.bootcamp.domain.spi.BootcampPersistencePort;
 import com.reactive.bootcamp.domain.spi.CapacityGateway;
 import lombok.RequiredArgsConstructor;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static com.reactive.bootcamp.domain.model.Bootcamp.aBootcamp;
 import static com.reactive.bootcamp.domain.model.BootcampDetail.aBootcampDetail;
@@ -52,6 +54,11 @@ public class BootcampUseCase implements BootcampServicePort {
                         TechnicalMessage.NOT_FOUND, BOOTCAMP_NOT_FOUND, BOOTCAMP_ID_PARAM)))
                 .flatMap(bootcamp -> capacityGateway.deleteCapacitiesByBootcampId(bootcamp.id()))
                 .then(Mono.defer(() -> bootcampPersistencePort.deleteById(bootcampId)));
+    }
+
+    @Override
+    public Flux<Bootcamp> findBootcampsByIds(Set<Long> bootcampIds) {
+        return bootcampPersistencePort.findByIds(bootcampIds);
     }
 
     private Mono<Bootcamp> associateCapacities(Bootcamp savedBootcamp, List<Long> capacityIds) {

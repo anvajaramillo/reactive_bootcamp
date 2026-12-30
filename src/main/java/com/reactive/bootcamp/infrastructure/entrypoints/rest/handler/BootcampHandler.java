@@ -2,6 +2,7 @@ package com.reactive.bootcamp.infrastructure.entrypoints.rest.handler;
 
 import com.reactive.bootcamp.domain.api.BootcampServicePort;
 import com.reactive.bootcamp.domain.enums.TechnicalMessage;
+import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampIdsRequest;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampListRequest;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.BootcampRequest;
 import com.reactive.bootcamp.infrastructure.entrypoints.rest.factory.ResponseFactory;
@@ -18,6 +19,7 @@ import reactor.core.publisher.Mono;
 public class BootcampHandler {
 
     private static final String ID_PARAM = "id";
+    private static final String BOOTCAMP_IDS_PARAM = "bootcampIds";
     private static final String PAGE_PARAM = "page";
     private static final String SIZE_PARAM = "size";
     private static final String SORT_BY_PARAM = "sortBy";
@@ -52,6 +54,18 @@ public class BootcampHandler {
                         bootcampMapper.toSortField(listRequest.sortBy()),
                         bootcampMapper.toSortDirection(listRequest.direction())))
                 .map(bootcampMapper::toPageResponse)
+                .flatMap(response -> ResponseFactory.buildSuccessResponse(
+                        TechnicalMessage.OK, messageId, response))
+                .onErrorResume(ex -> ErrorHandler.handle(ex, messageId));
+    }
+
+    public Mono<ServerResponse> findBootcampsByIds(ServerRequest request) {
+        String messageId = requestHelper.getMessageId(request);
+        return Mono.fromCallable(() -> new BootcampIdsRequest(requestHelper.getQueryIds(request, BOOTCAMP_IDS_PARAM)))
+                .doOnNext(requestHelper::validate)
+                .flatMapMany(idsRequest -> bootcampServicePort.findBootcampsByIds(idsRequest.bootcampIds()))
+                .map(bootcampMapper::toResponse)
+                .collectList()
                 .flatMap(response -> ResponseFactory.buildSuccessResponse(
                         TechnicalMessage.OK, messageId, response))
                 .onErrorResume(ex -> ErrorHandler.handle(ex, messageId));

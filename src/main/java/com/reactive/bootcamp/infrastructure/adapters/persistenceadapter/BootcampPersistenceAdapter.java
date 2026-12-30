@@ -19,7 +19,10 @@ import org.springframework.data.domain.Example;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+
+import java.util.Set;
 
 @Slf4j
 @Component
@@ -48,6 +51,14 @@ public class BootcampPersistenceAdapter implements BootcampPersistencePort {
     @Override
     public Mono<Bootcamp> findById(Long id) {
         return bootcampRepository.findById(id)
+                .map(bootcampEntityMapper::toModel)
+                .onErrorMap(DataAccessException.class, ex -> new TechnicalException(
+                        ex, TechnicalMessage.INTERNAL_ERROR));
+    }
+
+    @Override
+    public Flux<Bootcamp> findByIds(Set<Long> ids) {
+        return bootcampRepository.findAllById(ids)
                 .map(bootcampEntityMapper::toModel)
                 .onErrorMap(DataAccessException.class, ex -> new TechnicalException(
                         ex, TechnicalMessage.INTERNAL_ERROR));
