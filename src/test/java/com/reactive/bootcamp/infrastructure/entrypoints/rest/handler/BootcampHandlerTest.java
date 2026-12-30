@@ -31,6 +31,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.reactive.function.server.MockServerRequest;
 import org.springframework.web.reactive.function.server.EntityResponse;
+import org.springframework.web.reactive.function.server.ServerResponse;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
@@ -43,8 +44,11 @@ import static com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.builder.
 import static com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.builder.BootcampRequestBuilder.aBootcampRequest;
 import static com.reactive.bootcamp.infrastructure.entrypoints.rest.dto.builder.BootcampResponseBuilder.aBootcampResponse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -63,6 +67,9 @@ class BootcampHandlerTest {
             .build();
     private static final BootcampPageResponse PAGE_RESPONSE = aBootcampPageResponse().build();
     private static final MockServerRequest DEFAULT_LIST_REQUEST = MockServerRequest.builder().build();
+    private static final Long BOOTCAMP_ID = 1L;
+    private static final BusinessException BOOTCAMP_NOT_FOUND = new BusinessException(
+            TechnicalMessage.NOT_FOUND, "Bootcamp not found", "id");
 
     @Mock
     private BootcampServicePort bootcampServicePort;
@@ -173,6 +180,41 @@ class BootcampHandlerTest {
         assertListStatus(DEFAULT_LIST_REQUEST, HttpStatus.INTERNAL_SERVER_ERROR);
     }
 
+    @Test
+    void shouldReturnNoContentWithoutBodyWhenBootcampIsDeleted() {
+        when(bootcampServicePort.deleteBootcamp(BOOTCAMP_ID)).thenReturn(Mono.empty());
+
+        StepVerifier.create(deleteBootcamp("1"))
+                .assertNext(response -> {
+                    assertEquals(HttpStatus.NO_CONTENT, response.statusCode());
+                    assertFalse(response instanceof EntityResponse);
+                })
+                .verifyComplete();
+
+        verify(bootcampServicePort, times(1)).deleteBootcamp(BOOTCAMP_ID);
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenIdIsNotANumber() {
+        assertDeleteStatus("abc", HttpStatus.BAD_REQUEST);
+
+        verifyNoInteractions(bootcampServicePort);
+    }
+
+    @Test
+    void shouldReturnNotFoundWhenBootcampDoesNotExist() {
+        when(bootcampServicePort.deleteBootcamp(BOOTCAMP_ID)).thenReturn(Mono.error(BOOTCAMP_NOT_FOUND));
+
+        assertDeleteStatus("1", HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void shouldReturnInternalErrorWhenDeleteFails() {
+        when(bootcampServicePort.deleteBootcamp(BOOTCAMP_ID)).thenReturn(Mono.error(TECHNICAL_ERROR));
+
+        assertDeleteStatus("1", HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
     private static Stream<Arguments> businessErrors() {
         return Stream.of(
                 arguments(HttpStatus.CONFLICT, TechnicalMessage.ALREADY_EXISTS,
@@ -195,5 +237,15 @@ class BootcampHandlerTest {
 
     private MockServerRequest createRequest(Mono<BootcampRequest> body) {
         return MockServerRequest.builder().body(body);
+    }
+
+    private void assertDeleteStatus(String id, HttpStatus expectedStatus) {
+        StepVerifier.create(deleteBootcamp(id))
+                .expectNextMatches(response -> response.statusCode().equals(expectedStatus))
+                .verifyComplete();
+    }
+
+    private Mono<ServerResponse> deleteBootcamp(String id) {
+        return bootcampHandler.deleteBootcamp(MockServerRequest.builder().pathVariable("id", id).build());
     }
 }

@@ -17,6 +17,7 @@ import reactor.core.publisher.Mono;
 @RequiredArgsConstructor
 public class BootcampHandler {
 
+    private static final String ID_PARAM = "id";
     private static final String PAGE_PARAM = "page";
     private static final String SIZE_PARAM = "size";
     private static final String SORT_BY_PARAM = "sortBy";
@@ -53,6 +54,15 @@ public class BootcampHandler {
                 .map(bootcampMapper::toPageResponse)
                 .flatMap(response -> ResponseFactory.buildSuccessResponse(
                         TechnicalMessage.OK, messageId, response))
+                .onErrorResume(ex -> ErrorHandler.handle(ex, messageId));
+    }
+
+    public Mono<ServerResponse> deleteBootcamp(ServerRequest request) {
+        String messageId = requestHelper.getMessageId(request);
+        return Mono.fromCallable(() -> requestHelper.getPathId(request, ID_PARAM))
+                .flatMap(bootcampServicePort::deleteBootcamp)
+                .then(Mono.defer(() -> ResponseFactory.buildEmptyResponse(
+                        TechnicalMessage.NO_CONTENT, messageId)))
                 .onErrorResume(ex -> ErrorHandler.handle(ex, messageId));
     }
 

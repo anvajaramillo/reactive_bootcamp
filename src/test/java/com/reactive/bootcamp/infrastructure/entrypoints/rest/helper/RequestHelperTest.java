@@ -25,6 +25,7 @@ class RequestHelperTest {
     private static final BootcampRequest INVALID_REQUEST = aBootcampRequest().withName("").build();
     private static final String QUERY_PARAM = "page";
     private static final int DEFAULT_VALUE = 0;
+    private static final String ID_PARAM = "id";
 
     private final RequestHelper requestHelper = new RequestHelper(
             Validation.buildDefaultValidatorFactory().getValidator());
@@ -107,6 +108,13 @@ class RequestHelperTest {
                 () -> requestHelper.getQueryInt(request, QUERY_PARAM, DEFAULT_VALUE));
 
         assertEquals("page must be a number", exception.getReason());
+    }
+
+    @Test
+    void shouldReturnPathParamAsId() {
+        MockServerRequest request = MockServerRequest.builder().pathVariable(ID_PARAM, "1").build();
+
+        assertEquals(1L, requestHelper.getPathId(request, ID_PARAM));
     }
 
     private Mono<BootcampRequest> getValidBody(Mono<BootcampRequest> body) {

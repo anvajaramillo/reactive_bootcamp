@@ -9,4 +9,5 @@ import java.util.List;
 public interface CapacityGateway {
     Mono<Void> associateCapacities(Long bootcampId, List<Long> capacityIds);
     Flux<BootcampCapacities> findCapacitiesByBootcampIds(List<Long> bootcampIds);
+    Mono<Void> deleteCapacitiesByBootcampId(Long bootcampId);
 }

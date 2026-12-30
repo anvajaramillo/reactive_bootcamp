@@ -3,6 +3,7 @@ package com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity;
 import com.reactive.bootcamp.domain.enums.TechnicalMessage;
 import com.reactive.bootcamp.domain.exceptions.BusinessException;
 import com.reactive.bootcamp.domain.exceptions.TechnicalException;
+import com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.config.CapacityProperties;
 import com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.mapper.BootcampCapacitiesMapper;
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -17,6 +18,7 @@ import org.mapstruct.factory.Mappers;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.reactive.ClientHttpRequest;
 import org.springframework.mock.http.client.reactive.MockClientHttpRequest;
 import org.springframework.web.reactive.function.client.ClientRequest;
 import org.springframework.web.reactive.function.client.ClientResponse;
@@ -24,6 +26,7 @@ import org.springframework.web.reactive.function.client.ExchangeFunction;
 import org.springframework.web.reactive.function.client.ExchangeStrategies;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
+import reactor.netty.http.client.HttpClientRequest;
 import reactor.test.StepVerifier;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -34,6 +37,7 @@ import java.util.stream.Stream;
 
 import static com.reactive.bootcamp.domain.model.builder.BootcampCapacitiesBuilder.aBootcampCapacities;
 import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.config.CapacityResilienceConfig.CAPACITY_INSTANCE;
+import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.config.builder.CapacityPropertiesBuilder.aCapacityProperties;
 import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.dto.builder.BootcampCapacitiesResponseBuilder.aBootcampCapacitiesResponse;
 import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.dto.builder.CapacityBootcampRequestBuilder.aCapacityBootcampRequest;
 import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.dto.builder.CapacityBootcampsRequestBuilder.aCapacityBootcampsRequest;
@@ -42,6 +46,10 @@ import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.cap
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class CapacityAdapterTest {
 
@@ -59,6 +67,7 @@ class CapacityAdapterTest {
             aBootcampCapacitiesResponse().build(),
             aBootcampCapacitiesResponse().withBootcampId(OTHER_BOOTCAMP_ID).build()));
     private static final RetryConfig SINGLE_ATTEMPT = RetryConfig.custom().maxAttempts(1).build();
+    private static final CapacityProperties CAPACITY_PROPERTIES = aCapacityProperties().build();
 
     @Test
     void shouldSendAllCapacitiesInOneRequest() {
@@ -144,6 +153,33 @@ class CapacityAdapterTest {
                 .verify();
     }
 
+    @Test
+    void shouldDeleteCapacitiesOfBootcamp() {
+        AtomicReference<ClientRequest> sentRequest = new AtomicReference<>();
+        CapacityAdapter capacityAdapter = createAdapter(request -> {
+            sentRequest.set(request);
+            return Mono.just(ClientResponse.create(HttpStatus.NO_CONTENT).build());
+        });
+
+        StepVerifier.create(capacityAdapter.deleteCapacitiesByBootcampId(BOOTCAMP_ID))
+                .verifyComplete();
+
+        assertEquals(HttpMethod.DELETE, sentRequest.get().method());
+        assertEquals("/capacities/bootcamps/1", sentRequest.get().url().getPath());
+        assertDeleteTimeoutIsApplied(sentRequest.get());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = HttpStatus.class, names = {"BAD_REQUEST", "INTERNAL_SERVER_ERROR"})
+    void shouldReturnTechnicalExceptionWhenCapacitiesCannotBeDeleted(HttpStatus status) {
+        CapacityAdapter capacityAdapter = createAdapter(
+                request -> Mono.just(ClientResponse.create(status).build()));
+
+        StepVerifier.create(capacityAdapter.deleteCapacitiesByBootcampId(BOOTCAMP_ID))
+                .expectErrorSatisfies(this::assertTechnicalException)
+                .verify();
+    }
+
     private static Stream<Arguments> capacityErrors() {
         return Stream.of(
                 arguments(HttpStatus.BAD_REQUEST, TechnicalMessage.INVALID_PARAMETERS,
@@ -159,7 +195,8 @@ class CapacityAdapterTest {
     private CapacityAdapter createAdapter(ExchangeFunction exchangeFunction) {
         return new CapacityAdapter(WebClient.builder().exchangeFunction(exchangeFunction).build(),
                 CircuitBreaker.ofDefaults(CAPACITY_INSTANCE), Bulkhead.ofDefaults(CAPACITY_INSTANCE),
-                Retry.of(CAPACITY_INSTANCE, SINGLE_ATTEMPT), Mappers.getMapper(BootcampCapacitiesMapper.class));
+                Retry.of(CAPACITY_INSTANCE, SINGLE_ATTEMPT), Mappers.getMapper(BootcampCapacitiesMapper.class),
+                CAPACITY_PROPERTIES);
     }
 
     private ClientResponse createErrorResponse(HttpStatus status, String param, String message) {
@@ -184,5 +221,15 @@ class CapacityAdapterTest {
     private void assertTechnicalException(Throwable error) {
         TechnicalException exception = assertInstanceOf(TechnicalException.class, error);
         assertEquals(TechnicalMessage.INTERNAL_ERROR, exception.getTechnicalMessage());
+    }
+
+    private void assertDeleteTimeoutIsApplied(ClientRequest request) {
+        ClientHttpRequest httpRequest = mock(ClientHttpRequest.class);
+        HttpClientRequest nativeRequest = mock(HttpClientRequest.class);
+        when(httpRequest.getNativeRequest()).thenReturn(nativeRequest);
+
+        request.httpRequest().accept(httpRequest);
+
+        verify(nativeRequest, times(1)).responseTimeout(CAPACITY_PROPERTIES.deleteTimeout());
     }
 }

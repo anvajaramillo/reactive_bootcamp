@@ -8,6 +8,7 @@ import reactor.core.publisher.Mono;
 
 public interface BootcampPersistencePort {
     Mono<Bootcamp> save(Bootcamp bootcamp);
+    Mono<Bootcamp> findById(Long id);
     Mono<Void> deleteById(Long id);
     Mono<PageModel<Bootcamp>> findPage(int page, int size, BootcampSortField sortBy, SortDirection direction);
 }

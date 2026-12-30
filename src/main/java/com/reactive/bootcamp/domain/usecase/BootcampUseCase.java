@@ -3,6 +3,8 @@ package com.reactive.bootcamp.domain.usecase;
 import com.reactive.bootcamp.domain.api.BootcampServicePort;
 import com.reactive.bootcamp.domain.enums.BootcampSortField;
 import com.reactive.bootcamp.domain.enums.SortDirection;
+import com.reactive.bootcamp.domain.enums.TechnicalMessage;
+import com.reactive.bootcamp.domain.exceptions.BusinessException;
 import com.reactive.bootcamp.domain.model.Bootcamp;
 import com.reactive.bootcamp.domain.model.BootcampCapacities;
 import com.reactive.bootcamp.domain.model.BootcampDetail;
@@ -23,6 +25,9 @@ import static com.reactive.bootcamp.domain.model.PageModel.aPageModel;
 @RequiredArgsConstructor
 public class BootcampUseCase implements BootcampServicePort {
 
+    private static final String BOOTCAMP_ID_PARAM = "id";
+    private static final String BOOTCAMP_NOT_FOUND = "Bootcamp not found";
+
     private final BootcampPersistencePort bootcampPersistencePort;
     private final CapacityGateway capacityGateway;
 
@@ -38,6 +43,15 @@ public class BootcampUseCase implements BootcampServicePort {
         return bootcampPersistencePort.findPage(page, size, sortBy, direction)
                 .flatMap(bootcamps -> addCapacities(bootcamps.content())
                         .map(details -> aPageModel(bootcamps, details)));
+    }
+
+    @Override
+    public Mono<Void> deleteBootcamp(Long bootcampId) {
+        return bootcampPersistencePort.findById(bootcampId)
+                .switchIfEmpty(Mono.error(() -> new BusinessException(
+                        TechnicalMessage.NOT_FOUND, BOOTCAMP_NOT_FOUND, BOOTCAMP_ID_PARAM)))
+                .flatMap(bootcamp -> capacityGateway.deleteCapacitiesByBootcampId(bootcamp.id()))
+                .then(Mono.defer(() -> bootcampPersistencePort.deleteById(bootcampId)));
     }
 
     private Mono<Bootcamp> associateCapacities(Bootcamp savedBootcamp, List<Long> capacityIds) {

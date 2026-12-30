@@ -6,5 +6,6 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 import java.time.Duration;
 
 @ConfigurationProperties("capacity-service")
-public record CapacityProperties(String baseUrl, @DefaultValue("5s") Duration timeout) {
+public record CapacityProperties(String baseUrl, @DefaultValue("5s") Duration timeout,
+                                 @DefaultValue("20s") Duration deleteTimeout) {
 }

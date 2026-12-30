@@ -165,6 +165,32 @@ class BootcampPersistenceAdapterTest {
                 .verify();
     }
 
+    @Test
+    void shouldReturnBootcampWhenIdExists() {
+        when(bootcampRepository.findById(BOOTCAMP_ID)).thenReturn(Mono.just(BOOTCAMP_ENTITY));
+
+        StepVerifier.create(bootcampPersistenceAdapter.findById(BOOTCAMP_ID))
+                .expectNext(SAVED_BOOTCAMP)
+                .verifyComplete();
+    }
+
+    @Test
+    void shouldReturnEmptyWhenIdDoesNotExist() {
+        when(bootcampRepository.findById(BOOTCAMP_ID)).thenReturn(Mono.empty());
+
+        StepVerifier.create(bootcampPersistenceAdapter.findById(BOOTCAMP_ID))
+                .verifyComplete();
+    }
+
+    @Test
+    void shouldReturnTechnicalExceptionWhenFindByIdFails() {
+        when(bootcampRepository.findById(BOOTCAMP_ID)).thenReturn(Mono.error(DATABASE_ERROR));
+
+        StepVerifier.create(bootcampPersistenceAdapter.findById(BOOTCAMP_ID))
+                .expectErrorSatisfies(this::assertTechnicalException)
+                .verify();
+    }
+
     private void mockSave(Mono<BootcampEntity> result) {
         when(bootcampRepository.save(any(BootcampEntity.class))).thenReturn(result);
     }

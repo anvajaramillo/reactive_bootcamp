@@ -3,6 +3,8 @@ package com.reactive.bootcamp.infrastructure.entrypoints.rest;
 import com.reactive.bootcamp.domain.api.BootcampServicePort;
 import com.reactive.bootcamp.domain.enums.BootcampSortField;
 import com.reactive.bootcamp.domain.enums.SortDirection;
+import com.reactive.bootcamp.domain.enums.TechnicalMessage;
+import com.reactive.bootcamp.domain.exceptions.BusinessException;
 import com.reactive.bootcamp.domain.model.Bootcamp;
 import com.reactive.bootcamp.domain.model.BootcampDetail;
 import com.reactive.bootcamp.domain.model.PageModel;
@@ -57,6 +59,9 @@ class RouterBootcampTest {
     private static final String SIZE_TOO_BIG = "Size must be at most 50";
     private static final String INVALID_SORT_BY = "Sort by must be name or capacityCount";
     private static final String INVALID_DIRECTION = "Direction must be asc or desc";
+    private static final Long BOOTCAMP_ID = 1L;
+    private static final BusinessException BOOTCAMP_NOT_FOUND = new BusinessException(
+            TechnicalMessage.NOT_FOUND, "Bootcamp not found", "id");
 
     @Mock
     private BootcampServicePort bootcampServicePort;
@@ -188,6 +193,42 @@ class RouterBootcampTest {
         verifyNoInteractions(bootcampServicePort);
     }
 
+    @Test
+    void shouldReturnNoContentWhenIdIsValid() {
+        when(bootcampServicePort.deleteBootcamp(BOOTCAMP_ID)).thenReturn(Mono.empty());
+
+        deleteBootcamp("1")
+                .expectStatus().isNoContent()
+                .expectHeader().exists("x-message-id")
+                .expectBody().isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"abc", "1.5", "1,2"})
+    void shouldReturnBadRequestWhenIdIsNotANumber(String id) {
+        deleteBootcamp(id)
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.errors.length()").isEqualTo(1)
+                .jsonPath("$.errors[0].code").isEqualTo(400)
+                .jsonPath("$.errors[0].message").isEqualTo("400 BAD_REQUEST \"id must be a number\"");
+
+        verifyNoInteractions(bootcampServicePort);
+    }
+
+    @Test
+    void shouldReturnNotFoundWhenBootcampDoesNotExist() {
+        when(bootcampServicePort.deleteBootcamp(BOOTCAMP_ID)).thenReturn(Mono.error(BOOTCAMP_NOT_FOUND));
+
+        deleteBootcamp("1")
+                .expectStatus().isNotFound()
+                .expectBody()
+                .jsonPath("$.errors.length()").isEqualTo(1)
+                .jsonPath("$.errors[0].code").isEqualTo(404)
+                .jsonPath("$.errors[0].param").isEqualTo("id")
+                .jsonPath("$.errors[0].message").isEqualTo("Bootcamp not found");
+    }
+
     private static Stream<Arguments> validQueries() {
         return Stream.of(
                 arguments("", 0, 10, BootcampSortField.NAME, SortDirection.ASC),
@@ -258,5 +299,12 @@ class RouterBootcampTest {
     private WebTestClient createClient() {
         return WebTestClient.bindToRouterFunction(new RouterBootcamp().bootcampRouterFunction(bootcampHandler))
                 .build();
+    }
+
+    private WebTestClient.ResponseSpec deleteBootcamp(String id) {
+        return createClient()
+                .delete()
+                .uri(BOOTCAMPS_PATH + "/{id}", id)
+                .exchange();
     }
 }

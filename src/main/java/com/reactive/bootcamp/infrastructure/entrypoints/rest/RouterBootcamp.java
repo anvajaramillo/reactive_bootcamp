@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.ServerResponse;
 
+import static org.springframework.web.reactive.function.server.RequestPredicates.DELETE;
 import static org.springframework.web.reactive.function.server.RequestPredicates.GET;
 import static org.springframework.web.reactive.function.server.RequestPredicates.POST;
 import static org.springframework.web.reactive.function.server.RouterFunctions.route;
@@ -29,6 +30,7 @@ import static org.springframework.web.reactive.function.server.RouterFunctions.r
 public class RouterBootcamp {
 
     private static final String BOOTCAMPS_PATH = "/bootcamps";
+    private static final String BOOTCAMP_PATH = BOOTCAMPS_PATH + "/{id}";
 
     @Bean
     @RouterOperations({
@@ -109,10 +111,42 @@ public class RouterBootcamp {
                                     content = @Content(
                                             mediaType = MediaType.APPLICATION_JSON_VALUE,
                                             schema = @Schema(implementation = APIResponse.class)))
+                    })),
+            @RouterOperation(path = BOOTCAMP_PATH, method = RequestMethod.DELETE, operation = @Operation(
+                    operationId = "deleteBootcamp",
+                    summary = "Delete a bootcamp with the capacities and technologies used only by it",
+                    tags = "Bootcamps",
+                    parameters = {
+                            @Parameter(
+                                    in = ParameterIn.HEADER,
+                                    name = "x-message-id",
+                                    description = "Request identifier. Generated when it is not sent"),
+                            @Parameter(
+                                    in = ParameterIn.PATH,
+                                    name = "id",
+                                    required = true,
+                                    description = "Bootcamp id",
+                                    schema = @Schema(type = "integer", format = "int64"))
+                    },
+                    responses = {
+                            @ApiResponse(responseCode = "204", description = "Bootcamp deleted", content = @Content),
+                            @ApiResponse(responseCode = "400", description = "Invalid request",
+                                    content = @Content(
+                                            mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                            schema = @Schema(implementation = APIResponse.class))),
+                            @ApiResponse(responseCode = "404", description = "Bootcamp not found",
+                                    content = @Content(
+                                            mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                            schema = @Schema(implementation = APIResponse.class))),
+                            @ApiResponse(responseCode = "500", description = "Unexpected error",
+                                    content = @Content(
+                                            mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                            schema = @Schema(implementation = APIResponse.class)))
                     }))
     })
     public RouterFunction<ServerResponse> bootcampRouterFunction(BootcampHandler bootcampHandler) {
         return route(POST(BOOTCAMPS_PATH), bootcampHandler::registerBootcamp)
-                .andRoute(GET(BOOTCAMPS_PATH), bootcampHandler::listBootcamps);
+                .andRoute(GET(BOOTCAMPS_PATH), bootcampHandler::listBootcamps)
+                .andRoute(DELETE(BOOTCAMP_PATH), bootcampHandler::deleteBootcamp);
     }
 }

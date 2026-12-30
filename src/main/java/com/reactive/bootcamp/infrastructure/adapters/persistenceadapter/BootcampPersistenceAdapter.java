@@ -46,6 +46,14 @@ public class BootcampPersistenceAdapter implements BootcampPersistencePort {
     }
 
     @Override
+    public Mono<Bootcamp> findById(Long id) {
+        return bootcampRepository.findById(id)
+                .map(bootcampEntityMapper::toModel)
+                .onErrorMap(DataAccessException.class, ex -> new TechnicalException(
+                        ex, TechnicalMessage.INTERNAL_ERROR));
+    }
+
+    @Override
     public Mono<Void> deleteById(Long id) {
         return bootcampRepository.deleteById(id)
                 .doOnError(ex -> log.error("Error deleting bootcamp with id: {}", id, ex))

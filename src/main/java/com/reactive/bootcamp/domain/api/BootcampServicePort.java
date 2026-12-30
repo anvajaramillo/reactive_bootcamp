@@ -11,4 +11,5 @@ public interface BootcampServicePort {
     Mono<Bootcamp> registerBootcamp(Bootcamp bootcamp);
     Mono<PageModel<BootcampDetail>> listBootcamps(int page, int size, BootcampSortField sortBy,
                                                   SortDirection direction);
+    Mono<Void> deleteBootcamp(Long bootcampId);
 }

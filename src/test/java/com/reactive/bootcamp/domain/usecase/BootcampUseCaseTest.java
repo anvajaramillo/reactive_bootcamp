@@ -15,6 +15,7 @@ import com.reactive.bootcamp.domain.spi.BootcampPersistencePort;
 import com.reactive.bootcamp.domain.spi.CapacityGateway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -28,7 +29,10 @@ import static com.reactive.bootcamp.domain.model.builder.BootcampBuilder.aBootca
 import static com.reactive.bootcamp.domain.model.builder.BootcampCapacitiesBuilder.aBootcampCapacities;
 import static com.reactive.bootcamp.domain.model.builder.BootcampDetailBuilder.aBootcampDetail;
 import static com.reactive.bootcamp.domain.model.builder.CapacityBuilder.aCapacity;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -201,6 +205,64 @@ class BootcampUseCaseTest {
                 .verify();
     }
 
+    @Test
+    void shouldDeleteCapacitiesBeforeBootcamp() {
+        when(bootcampPersistencePort.findById(BOOTCAMP_ID)).thenReturn(Mono.just(SAVED_BOOTCAMP));
+        when(capacityGateway.deleteCapacitiesByBootcampId(BOOTCAMP_ID)).thenReturn(Mono.empty());
+        when(bootcampPersistencePort.deleteById(BOOTCAMP_ID)).thenReturn(Mono.empty());
+
+        StepVerifier.create(bootcampUseCase.deleteBootcamp(BOOTCAMP_ID))
+                .verifyComplete();
+
+        InOrder inOrder = inOrder(capacityGateway, bootcampPersistencePort);
+        inOrder.verify(capacityGateway).deleteCapacitiesByBootcampId(BOOTCAMP_ID);
+        inOrder.verify(bootcampPersistencePort).deleteById(BOOTCAMP_ID);
+    }
+
+    @Test
+    void shouldReturnNotFoundWhenBootcampDoesNotExist() {
+        when(bootcampPersistencePort.findById(BOOTCAMP_ID)).thenReturn(Mono.empty());
+
+        StepVerifier.create(bootcampUseCase.deleteBootcamp(BOOTCAMP_ID))
+                .expectErrorSatisfies(error -> {
+                    BusinessException exception = assertInstanceOf(BusinessException.class, error);
+                    assertEquals(TechnicalMessage.NOT_FOUND, exception.getTechnicalMessage());
+                    assertEquals("Bootcamp not found", exception.getMessage());
+                    assertEquals("id", exception.getParam());
+                })
+                .verify();
+
+        assertNothingIsDeleted();
+    }
+
+    @Test
+    void shouldNotDeleteAnythingWhenBootcampCannotBeFound() {
+        when(bootcampPersistencePort.findById(BOOTCAMP_ID)).thenReturn(Mono.error(TECHNICAL_ERROR));
+
+        assertDeleteFails();
+
+        assertNothingIsDeleted();
+    }
+
+    @Test
+    void shouldKeepBootcampWhenCapacitiesCannotBeDeleted() {
+        when(bootcampPersistencePort.findById(BOOTCAMP_ID)).thenReturn(Mono.just(SAVED_BOOTCAMP));
+        when(capacityGateway.deleteCapacitiesByBootcampId(BOOTCAMP_ID)).thenReturn(Mono.error(TECHNICAL_ERROR));
+
+        assertDeleteFails();
+
+        verify(bootcampPersistencePort, never()).deleteById(anyLong());
+    }
+
+    @Test
+    void shouldReturnErrorWhenBootcampCannotBeDeleted() {
+        when(bootcampPersistencePort.findById(BOOTCAMP_ID)).thenReturn(Mono.just(SAVED_BOOTCAMP));
+        when(capacityGateway.deleteCapacitiesByBootcampId(BOOTCAMP_ID)).thenReturn(Mono.empty());
+        when(bootcampPersistencePort.deleteById(BOOTCAMP_ID)).thenReturn(Mono.error(TECHNICAL_ERROR));
+
+        assertDeleteFails();
+    }
+
     private void mockAssociation(Mono<Void> result) {
         when(capacityGateway.associateCapacities(BOOTCAMP_ID, CAPACITY_IDS)).thenReturn(result);
     }
@@ -216,5 +278,16 @@ class BootcampUseCaseTest {
 
     private PageModel<BootcampDetail> createDetailsPage(List<BootcampDetail> details) {
         return PageModelBuilder.<BootcampDetail>aPageModel().withContent(details).build();
+    }
+
+    private void assertDeleteFails() {
+        StepVerifier.create(bootcampUseCase.deleteBootcamp(BOOTCAMP_ID))
+                .expectErrorMatches(error -> error == TECHNICAL_ERROR)
+                .verify();
+    }
+
+    private void assertNothingIsDeleted() {
+        verifyNoInteractions(capacityGateway);
+        verify(bootcampPersistencePort, never()).deleteById(anyLong());
     }
 }

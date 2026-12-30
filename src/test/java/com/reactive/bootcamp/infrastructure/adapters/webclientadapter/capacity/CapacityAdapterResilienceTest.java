@@ -39,6 +39,7 @@ import java.util.List;
 
 import static com.reactive.bootcamp.domain.model.builder.BootcampCapacitiesBuilder.aBootcampCapacities;
 import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.config.CapacityResilienceConfig.CAPACITY_INSTANCE;
+import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.config.builder.CapacityPropertiesBuilder.aCapacityProperties;
 import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.dto.builder.BootcampCapacitiesResponseBuilder.aBootcampCapacitiesResponse;
 import static com.reactive.bootcamp.infrastructure.adapters.webclientadapter.capacity.dto.builder.CapacityErrorResponseBuilder.aCapacityErrorResponse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -54,8 +55,8 @@ class CapacityAdapterResilienceTest {
 
     private static final JsonMapper JSON_MAPPER = new JsonMapper();
     private static final Long BOOTCAMP_ID = 1L;
-    private static final List<Long> BOOTCAMP_IDS = List.of(BOOTCAMP_ID);
     private static final List<Long> CAPACITY_IDS = List.of(4L, 6L);
+    private static final List<Long> BOOTCAMP_IDS = List.of(BOOTCAMP_ID);
     private static final int MAX_CONCURRENT_CALLS = 1;
     private static final BulkheadConfig BULKHEAD_CONFIG = BulkheadConfig.custom()
             .maxConcurrentCalls(MAX_CONCURRENT_CALLS)
@@ -91,7 +92,8 @@ class CapacityAdapterResilienceTest {
         bulkhead = Bulkhead.of(CAPACITY_INSTANCE, BULKHEAD_CONFIG);
         capacityAdapter = new CapacityAdapter(
                 WebClient.builder().exchangeFunction(exchangeFunction).build(), circuitBreaker, bulkhead,
-                Retry.of(CAPACITY_INSTANCE, RETRY_CONFIG), Mappers.getMapper(BootcampCapacitiesMapper.class));
+                Retry.of(CAPACITY_INSTANCE, RETRY_CONFIG), Mappers.getMapper(BootcampCapacitiesMapper.class),
+                aCapacityProperties().build());
     }
 
     @Test
@@ -204,6 +206,47 @@ class CapacityAdapterResilienceTest {
         verifyNoInteractions(exchangeFunction);
     }
 
+    @Test
+    void shouldRecordSuccessAndReleaseBulkheadWhenCapacitiesAreDeleted() {
+        when(exchangeFunction.exchange(any()))
+                .thenReturn(Mono.just(ClientResponse.create(HttpStatus.NO_CONTENT).build()));
+
+        StepVerifier.create(capacityAdapter.deleteCapacitiesByBootcampId(BOOTCAMP_ID))
+                .verifyComplete();
+
+        assertEquals(1, circuitBreaker.getMetrics().getNumberOfSuccessfulCalls());
+        assertBulkheadIsReleased();
+    }
+
+    @Test
+    void shouldNotRetryWhenDeletingCapacities() {
+        when(exchangeFunction.exchange(any())).thenReturn(Mono.error(CONNECTION_ERROR));
+
+        assertCapacitiesCannotBeDeleted(WebClientRequestException.class);
+
+        assertEquals(1, circuitBreaker.getMetrics().getNumberOfFailedCalls());
+        verify(exchangeFunction, times(1)).exchange(any());
+        assertBulkheadIsReleased();
+    }
+
+    @Test
+    void shouldNotDeleteCapacitiesWhenCircuitBreakerIsOpen() {
+        circuitBreaker.transitionToOpenState();
+
+        assertCapacitiesCannotBeDeleted(CallNotPermittedException.class);
+
+        verifyNoInteractions(exchangeFunction);
+    }
+
+    @Test
+    void shouldNotDeleteCapacitiesWhenBulkheadIsFull() {
+        bulkhead.acquirePermission();
+
+        assertCapacitiesCannotBeDeleted(BulkheadFullException.class);
+
+        verifyNoInteractions(exchangeFunction);
+    }
+
     private void mockCapacityResponse(HttpStatus status) {
         when(exchangeFunction.exchange(any()))
                 .thenAnswer(invocation -> Mono.just(createResponse(status, ERROR_BODY)));
@@ -218,6 +261,12 @@ class CapacityAdapterResilienceTest {
 
     private void assertCapacitiesCannotBeRead(Class<? extends Throwable> expectedCause) {
         StepVerifier.create(capacityAdapter.findCapacitiesByBootcampIds(BOOTCAMP_IDS))
+                .expectErrorSatisfies(error -> assertTechnicalException(error, expectedCause))
+                .verify();
+    }
+
+    private void assertCapacitiesCannotBeDeleted(Class<? extends Throwable> expectedCause) {
+        StepVerifier.create(capacityAdapter.deleteCapacitiesByBootcampId(BOOTCAMP_ID))
                 .expectErrorSatisfies(error -> assertTechnicalException(error, expectedCause))
                 .verify();
     }
