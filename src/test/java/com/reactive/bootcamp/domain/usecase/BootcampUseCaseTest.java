@@ -13,8 +13,11 @@ import com.reactive.bootcamp.domain.model.PageModel;
 import com.reactive.bootcamp.domain.model.builder.PageModelBuilder;
 import com.reactive.bootcamp.domain.spi.BootcampPersistencePort;
 import com.reactive.bootcamp.domain.spi.CapacityGateway;
+import com.reactive.bootcamp.domain.spi.ReportGateway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -32,7 +35,10 @@ import static com.reactive.bootcamp.domain.model.builder.BootcampDetailBuilder.a
 import static com.reactive.bootcamp.domain.model.builder.CapacityBuilder.aCapacity;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -58,6 +64,8 @@ class BootcampUseCaseTest {
     private static final int SIZE = 10;
     private static final Long OTHER_BOOTCAMP_ID = 2L;
     private static final List<Long> PAGE_IDS = List.of(OTHER_BOOTCAMP_ID, BOOTCAMP_ID);
+    private static final List<Long> REPORT_IDS = List.of(BOOTCAMP_ID);
+    private static final Set<Long> BOOTCAMP_IDS = Set.of(BOOTCAMP_ID, OTHER_BOOTCAMP_ID);
     private static final Bootcamp OTHER_BOOTCAMP = aBootcamp()
             .withId(OTHER_BOOTCAMP_ID)
             .withCapacityIds(null)
@@ -81,13 +89,18 @@ class BootcampUseCaseTest {
             .withContent(List.of(OTHER_BOOTCAMP, SAVED_BOOTCAMP))
             .build();
     private static final PageModel<Bootcamp> EMPTY_PAGE = PageModelBuilder.<Bootcamp>aPageModel().build();
-    private static final Set<Long> BOOTCAMP_IDS = Set.of(BOOTCAMP_ID, OTHER_BOOTCAMP_ID);
 
     @Mock
     private BootcampPersistencePort bootcampPersistencePort;
 
     @Mock
     private CapacityGateway capacityGateway;
+
+    @Mock
+    private ReportGateway reportGateway;
+
+    @Captor
+    private ArgumentCaptor<Mono<BootcampDetail>> detailCaptor;
 
     @InjectMocks
     private BootcampUseCase bootcampUseCase;
@@ -283,6 +296,91 @@ class BootcampUseCaseTest {
         StepVerifier.create(bootcampUseCase.findBootcampsByIds(BOOTCAMP_IDS))
                 .expectErrorMatches(error -> error == TECHNICAL_ERROR)
                 .verify();
+    }
+
+    @Test
+    void shouldSendReportWithCapacitiesWhenBootcampIsRegistered() {
+        mockRegistration();
+        when(capacityGateway.findCapacitiesByBootcampIds(REPORT_IDS)).thenReturn(Flux.just(BOOTCAMP_CAPACITIES));
+
+        assertBootcampIsRegistered();
+
+        StepVerifier.create(captureReportDetail())
+                .expectNext(BOOTCAMP_DETAIL)
+                .verifyComplete();
+    }
+
+    @Test
+    void shouldNotWaitForReportDetailWhenBootcampIsRegistered() {
+        mockRegistration();
+
+        assertBootcampIsRegistered();
+
+        verify(reportGateway, times(1)).sendBootcampReport(eq(BOOTCAMP_ID), any());
+        verify(capacityGateway, never()).findCapacitiesByBootcampIds(any());
+    }
+
+    @Test
+    void shouldReturnErrorInReportDetailWhenCapacitiesCannotBeRead() {
+        mockRegistration();
+        when(capacityGateway.findCapacitiesByBootcampIds(REPORT_IDS)).thenReturn(Flux.error(TECHNICAL_ERROR));
+
+        assertBootcampIsRegistered();
+
+        StepVerifier.create(captureReportDetail())
+                .expectErrorMatches(error -> error == TECHNICAL_ERROR)
+                .verify();
+    }
+
+    @Test
+    void shouldReturnRegisteredBootcampWhenReportCannotBeSent() {
+        mockRegistration();
+        doThrow(TECHNICAL_ERROR).when(reportGateway).sendBootcampReport(eq(BOOTCAMP_ID), any());
+
+        assertBootcampIsRegistered();
+
+        verify(reportGateway, times(1)).sendBootcampReport(eq(BOOTCAMP_ID), any());
+        verify(bootcampPersistencePort, never()).deleteById(anyLong());
+    }
+
+    @Test
+    void shouldNotSendReportWhenBootcampCannotBeSaved() {
+        when(bootcampPersistencePort.save(NEW_BOOTCAMP)).thenReturn(Mono.error(DUPLICATED_NAME));
+
+        StepVerifier.create(bootcampUseCase.registerBootcamp(NEW_BOOTCAMP))
+                .expectErrorMatches(error -> error == DUPLICATED_NAME)
+                .verify();
+
+        verifyNoInteractions(reportGateway);
+    }
+
+    @Test
+    void shouldNotSendReportWhenCapacitiesCannotBeAssociated() {
+        when(bootcampPersistencePort.save(NEW_BOOTCAMP)).thenReturn(Mono.just(SAVED_BOOTCAMP));
+        mockAssociation(Mono.error(CAPACITY_ERROR));
+        when(bootcampPersistencePort.deleteById(BOOTCAMP_ID)).thenReturn(Mono.empty());
+
+        StepVerifier.create(bootcampUseCase.registerBootcamp(NEW_BOOTCAMP))
+                .expectErrorMatches(error -> error == CAPACITY_ERROR)
+                .verify();
+
+        verifyNoInteractions(reportGateway);
+    }
+
+    private void mockRegistration() {
+        when(bootcampPersistencePort.save(NEW_BOOTCAMP)).thenReturn(Mono.just(SAVED_BOOTCAMP));
+        mockAssociation(Mono.empty());
+    }
+
+    private void assertBootcampIsRegistered() {
+        StepVerifier.create(bootcampUseCase.registerBootcamp(NEW_BOOTCAMP))
+                .expectNext(REGISTERED_BOOTCAMP)
+                .verifyComplete();
+    }
+
+    private Mono<BootcampDetail> captureReportDetail() {
+        verify(reportGateway, times(1)).sendBootcampReport(eq(BOOTCAMP_ID), detailCaptor.capture());
+        return detailCaptor.getValue();
     }
 
     private void mockAssociation(Mono<Void> result) {

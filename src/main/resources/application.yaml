@@ -13,6 +13,9 @@ capacity-service:
   base-url: ${CAPACITY_BASE_URL:http://localhost:8082}
   timeout: 5s
   delete-timeout: 20s
+report-service:
+  base-url: ${REPORT_BASE_URL:http://localhost:8085}
+  timeout: 5s
 
 resilience4j:
   circuitbreaker:
@@ -36,6 +39,13 @@ resilience4j:
       capacity:
         max-attempts: 3
         wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exceptions:
+          - org.springframework.web.reactive.function.client.WebClientRequestException
+      report:
+        max-attempts: 3
+        wait-duration: 1s
         enable-exponential-backoff: true
         exponential-backoff-multiplier: 2
         retry-exceptions:

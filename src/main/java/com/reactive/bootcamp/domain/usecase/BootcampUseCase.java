@@ -12,6 +12,7 @@ import com.reactive.bootcamp.domain.model.Capacity;
 import com.reactive.bootcamp.domain.model.PageModel;
 import com.reactive.bootcamp.domain.spi.BootcampPersistencePort;
 import com.reactive.bootcamp.domain.spi.CapacityGateway;
+import com.reactive.bootcamp.domain.spi.ReportGateway;
 import lombok.RequiredArgsConstructor;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -32,11 +33,13 @@ public class BootcampUseCase implements BootcampServicePort {
 
     private final BootcampPersistencePort bootcampPersistencePort;
     private final CapacityGateway capacityGateway;
+    private final ReportGateway reportGateway;
 
     @Override
     public Mono<Bootcamp> registerBootcamp(Bootcamp bootcamp) {
         return bootcampPersistencePort.save(bootcamp)
-                .flatMap(savedBootcamp -> associateCapacities(savedBootcamp, bootcamp.capacityIds()));
+                .flatMap(savedBootcamp -> associateCapacities(savedBootcamp, bootcamp.capacityIds()))
+                .flatMap(this::sendReport);
     }
 
     @Override
@@ -88,5 +91,16 @@ public class BootcampUseCase implements BootcampServicePort {
                 .map(bootcamp -> aBootcampDetail(
                         bootcamp, capacitiesByBootcamp.getOrDefault(bootcamp.id(), List.of())))
                 .toList();
+    }
+
+    private Mono<Bootcamp> sendReport(Bootcamp bootcamp) {
+        return Mono.fromRunnable(() -> reportGateway.sendBootcampReport(bootcamp.id(), findDetail(bootcamp)))
+                .onErrorComplete()
+                .thenReturn(bootcamp);
+    }
+
+    private Mono<BootcampDetail> findDetail(Bootcamp bootcamp) {
+        return Mono.defer(() -> addCapacities(List.of(bootcamp)))
+                .map(List::getFirst);
     }
 }
